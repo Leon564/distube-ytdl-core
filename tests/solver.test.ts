@@ -69,6 +69,26 @@ describe("loadPlayer", () => {
     );
   });
 
+  test("keeps the top-level inheritance wiring an object built at load time depends on", async () => {
+    // Player e7620c75 (2026-12): `var x = new Child` at the top level, whose methods come from
+    // `inherits(Child, Parent)`, another top-level call. Dropping it left `x` without them.
+    const wiring = [
+      HOOK,
+      "var inherits=function(a,b){a.prototype=Object.create(b.prototype);a.prototype.constructor=a};",
+      "var Base=function(){};Base.prototype.onDispose=function(){return true};",
+      "var Child=function(){this.onDispose()};",
+      "inherits(Child,Base);",
+      "var made=new Child;",
+      // A call with only names that throws must not stop the player from loading.
+      "document.body.append(made);",
+      "g.oops(Child,Base);",
+    ].join("");
+    const { fetch } = youtube({ d0000001: PLAYER.replace(HOOK, wiring) });
+    const player = await loadPlayer({ fetch, playerId: "d0000001" });
+    const [solved] = await player.solve([{ url: MEDIA }]);
+    expect(new URL(solved ?? "").searchParams.get("n")).toBe("xyz3");
+  });
+
   test("a slow player leaves the event loop free while it solves a batch", async () => {
     const slow = "var hook=function(){var t=Date.now();while(Date.now()-t<50){}};";
     const { fetch } = youtube({ a0000002: PLAYER.replace(HOOK, slow) });
