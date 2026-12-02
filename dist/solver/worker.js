@@ -122,18 +122,24 @@ function prepare(source) {
         throw new Error("The player uses import()");
     const { block, skip } = playerBody(program);
     // Top-level calls other than assignments touch the DOM; the builder needs only declarations.
+    // Inheritance wiring (`g.z(Child, g.Parent)`) is the exception: the player builds objects at
+    // load time (`var x = new Child`) whose methods come from the parent, so those calls stay,
+    // each guarded so one that does touch the DOM cannot stop the player from loading.
     const kept = block.body
         .slice(skip)
         .filter((node) => node.type !== "ExpressionStatement" ||
         node.expression.type === "AssignmentExpression" ||
-        node.expression.type === "Literal");
+        node.expression.type === "Literal" ||
+        isWiringCall(node.expression));
     const builders = kept.flatMap(builderNames).map((node) => slice(source, node));
     if (builders.length === 0)
         throw new Error('No function calls ("alr", "yes"); the player layout changed');
     const code = [
         SETUP,
         source.slice(0, start(block) + 1),
-        ...kept.map((node) => slice(source, node)),
+        ...kept.map((node) => node.type === "ExpressionStatement" && node.expression.type === "CallExpression"
+            ? `try{${slice(source, node)}}catch(e){}`
+            : slice(source, node)),
         `;__ytdl.builders = [${builders.join(", ")}];`,
         source.slice(end(block) - 1),
     ].join("\n");
@@ -196,6 +202,17 @@ function builderNames(node) {
         }
     }
     return functions.filter(([, fn]) => fn.body?.body.some(isAlrYes)).map(([name]) => name);
+}
+/** `a.b(C, d.E)`: a call whose arguments are all plain names, like the player's `inherits(Child, Parent)`. */
+function isWiringCall(node) {
+    if (node.type !== "CallExpression" || node.arguments.length < 2)
+        return false;
+    return isPlainName(node.callee) && node.arguments.every(isPlainName);
+}
+function isPlainName(node) {
+    if (node.type === "Identifier")
+        return true;
+    return node.type === "MemberExpression" && !node.computed && isPlainName(node.object);
 }
 function isAlrYes(node) {
     if (node.type !== "ExpressionStatement")
