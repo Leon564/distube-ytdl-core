@@ -1,4 +1,4 @@
-import { ignore, statusError } from "../http.js";
+import { ignore } from "../http.js";
 import { YtdlError } from "../errors.js";
 import { LIVE_IDLE_MS, waitUntil } from "./session.js";
 const DEFAULT_SEGMENT_MS = 5000;
@@ -22,9 +22,11 @@ export async function* readDash(session, liveBuffer, signal) {
             throw new YtdlError("INVALID_STATE", `itag ${itag}: a live DASH format has no URL`);
         // A request for the next segment waits until YouTube has it; one further ahead answers 404 and one behind the DVR
         // window 500. Without `sq` YouTube answers the init segment, which names the head.
+        const segmentMs = lastHead?.segmentMs ?? DEFAULT_SEGMENT_MS;
         const response = await session.request(next === undefined ? url : `${url}&sq=${next}`, {
             allowNotFound: true,
             allowServerError: true,
+            retryLaterMs: segmentMs,
         });
         if (!response)
             continue;
@@ -32,8 +34,8 @@ export async function* readDash(session, liveBuffer, signal) {
         const head = headOf(response) ?? (idle ? lastHead : undefined);
         const expired = response.status === 500 && next !== undefined && head !== undefined && next < head.sequence;
         if (response.status >= 500 && !expired) {
-            response.body?.cancel().catch(ignore);
-            throw statusError(response.status, `itag ${itag}: media`);
+            await session.retry(response, segmentMs);
+            continue;
         }
         if (!head) {
             response.body?.cancel().catch(ignore);

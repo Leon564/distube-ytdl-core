@@ -13,11 +13,19 @@ import { CaptionFormat } from "./captions.js";
 import { getPlaylistTarget, getVideoTarget, uploads } from "./url.js";
 import { lazyPoTokenProvider } from "./po-token/index.js";
 const DEFAULT_TIMEOUT_MS = 30_000;
+function account(cookie, clients, fetcher) {
+    if (planClients({ clients, cookie: cookie !== undefined }, new Map(), 0).length === 0) {
+        throw new YtdlError("INVALID_ARGUMENT", "every listed client needs a cookie this instance lacks");
+    }
+    return cookie === undefined ? undefined : new CookieAuth({ cookie, fetch: fetcher });
+}
 /**
  * One YouTube session: visitor data, blocked clients, account and PO tokens belong to the
- * instance. Use one instance per account or network identity.
+ * instance. Use one instance per network identity; `setCookie` switches its account in place.
  */
 export class Ytdl {
+    #clients;
+    #fetch;
     #innertube;
     #resolver;
     #delivery;
@@ -42,17 +50,16 @@ export class Ytdl {
             !clients.every((client) => Object.hasOwn(CLIENTS, client))) {
             throw new YtdlError("INVALID_ARGUMENT", "clients must list distinct Client values");
         }
-        if (planClients({ clients, cookie: options.cookie !== undefined }, new Map(), 0).length === 0) {
-            throw new YtdlError("INVALID_ARGUMENT", "every listed client needs a cookie this instance lacks");
-        }
         const fetcher = timed(consented(options.fetch ?? globalThis.fetch.bind(globalThis)), timeoutMs);
+        const auth = account(options.cookie, clients, fetcher);
+        this.#clients = clients;
+        this.#fetch = fetcher;
         this.#innertube = new InnerTube({
             fetch: fetcher,
             lang: options.lang,
             country: options.country,
             utcOffsetMinutes: options.utcOffsetMinutes,
         });
-        const auth = options.cookie === undefined ? undefined : new CookieAuth({ cookie: options.cookie, fetch: fetcher });
         const getPoToken = options.getPoToken ?? lazyPoTokenProvider({ fetch: options.fetch, timeoutMs });
         this.#resolver = new Resolver({
             innertube: this.#innertube,
@@ -66,6 +73,15 @@ export class Ytdl {
             resume: (request) => resumeInfo(this.#innertube, this.#resolver, request),
             mintPoToken: (info, signal) => getPoToken({ contentBinding: info.videoDetails.id, client: info.client, signal }),
         };
+    }
+    /**
+     * Signs lookups that start from now on in with `cookie`, in any form the `cookie` option takes, or signs them out
+     * with `undefined`. Lookups already running finish with the previous cookie, and a running download or `Media` read
+     * re-resolves with the new one. Forgets the blocks of clients that can sign in. Throws `INVALID_ARGUMENT` and keeps
+     * the previous cookie when `cookie` is signed out, or when every listed client needs a cookie and it is `undefined`.
+     */
+    setCookie(cookie) {
+        this.#resolver.setAuth(account(cookie, this.#clients, this.#fetch));
     }
     /**
      * Video details, related videos and formats whose URLs are ready to request. A channel's live URL,
@@ -134,7 +150,8 @@ export class Ytdl {
     }
     /**
      * The related videos `getInfo` returns as `relatedVideos`, from one `next` request and no player lookup.
-     * With `music`, the video's YouTube Music radio instead, without the video itself, artists as `author`.
+     * With `music`, the video's YouTube Music radio instead, without the video itself, artists as `author`. YouTube Music
+     * builds the radio for each request, so two calls can return different entries and orders.
      * Takes the same input as {@link getInfo}.
      */
     async getRelated(video, options = {}) {

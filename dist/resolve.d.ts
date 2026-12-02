@@ -41,6 +41,7 @@ export declare class Resolver {
     #private;
     constructor(options: ResolverOptions);
     block(client: Client): void;
+    setAuth(auth: CookieAuth | undefined): void;
     resolve(videoId: string, options: ResolveOptions): Promise<Resolution>;
 }
 export {};

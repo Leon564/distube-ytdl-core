@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { userAgentHeader } from "../clients.js";
 import { YtdlError } from "../errors.js";
-import { expectOk, ignore, send } from "../http.js";
+import { expectOk, ignore, send, statusError } from "../http.js";
 const MAX_RESUMES_WITHOUT_PROGRESS = 3;
 export const LIVE_IDLE_MS = 30_000;
 export async function waitUntil(time, signal) {
@@ -39,7 +39,7 @@ export class Session {
         await this.resume("URL expired", new YtdlError("REQUEST_FAILED", `itag ${this.format.itag}: URL expired`));
         return false;
     }
-    async request(url, { allowNotFound = false, allowBadRequest = false, allowServerError = false } = {}) {
+    async request(url, { allowNotFound = false, allowBadRequest = false, allowServerError = false, retryLaterMs, } = {}) {
         if (!(await this.ensureFresh()))
             return undefined;
         const { itag } = this.format;
@@ -61,11 +61,21 @@ export class Session {
             (allowServerError && response.status >= 500)) {
             return response;
         }
-        if (response.status !== 403)
+        if (response.status === 403)
+            await this.retry(response, 0);
+        else if (retryLaterMs !== undefined && (response.status === 429 || response.status >= 500)) {
+            await this.retry(response, retryLaterMs);
+        }
+        else
             return expectOk(response, what);
-        response.body?.cancel().catch(ignore);
-        await this.resume("HTTP 403", new YtdlError("REQUEST_FAILED", `${what} answered HTTP 403`));
         return undefined;
+    }
+    async retry(response, delayMs) {
+        response.body?.cancel().catch(ignore);
+        const { status } = response;
+        await this.resume(`HTTP ${status}`, statusError(status, `itag ${this.format.itag}: media`));
+        if (delayMs > 0)
+            await sleep(delayMs, undefined, { signal: this.#signal });
     }
     /** Reads a whole body; one that breaks off or stalls resumes and gives `undefined`. */
     async read(response, parse) {

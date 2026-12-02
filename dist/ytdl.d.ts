@@ -9,7 +9,7 @@ import type { PlaylistInfo, PlaylistSummary, VideoSummary } from "./discovery.ts
 import { type GetPoToken } from "./po-token/index.ts";
 import type { Client } from "./clients.ts";
 export interface YtdlOptions {
-    /** `Cookie` header or Netscape cookie export of a signed-in YouTube session. */
+    /** `Cookie` header or Netscape cookie export of a signed-in YouTube session; `setCookie` replaces it later. */
     readonly cookie?: string;
     /** Mints PO tokens in place of the instance's own `createPoTokenProvider()`, started on its first mint. */
     readonly getPoToken?: GetPoToken;
@@ -65,8 +65,8 @@ export interface DiscoveryOptions extends LookupOptions {
 }
 export interface RelatedOptions extends DiscoveryOptions {
     /**
-     * With `music`, continues the radio of this video, an ID or a URL `getInfo` takes, from the looked-up video
-     * instead of starting that video's own radio.
+     * With `music`, asks for the radio of this video, an ID or a URL `getInfo` takes, with the looked-up video as the
+     * current one, instead of that video's own radio.
      */
     readonly radioSeed?: string;
 }
@@ -81,11 +81,18 @@ export interface SearchOptions extends ListOptions {
 }
 /**
  * One YouTube session: visitor data, blocked clients, account and PO tokens belong to the
- * instance. Use one instance per account or network identity.
+ * instance. Use one instance per network identity; `setCookie` switches its account in place.
  */
 export declare class Ytdl {
     #private;
     constructor(options?: YtdlOptions);
+    /**
+     * Signs lookups that start from now on in with `cookie`, in any form the `cookie` option takes, or signs them out
+     * with `undefined`. Lookups already running finish with the previous cookie, and a running download or `Media` read
+     * re-resolves with the new one. Forgets the blocks of clients that can sign in. Throws `INVALID_ARGUMENT` and keeps
+     * the previous cookie when `cookie` is signed out, or when every listed client needs a cookie and it is `undefined`.
+     */
+    setCookie(cookie: string | undefined): void;
     /**
      * Video details, related videos and formats whose URLs are ready to request. A channel's live URL,
      * such as `https://www.youtube.com/@NASA/live`, looks up the stream it plays now.
@@ -130,7 +137,8 @@ export declare class Ytdl {
     getPlaylist(playlist: string, options?: ListOptions): Promise<PlaylistInfo>;
     /**
      * The related videos `getInfo` returns as `relatedVideos`, from one `next` request and no player lookup.
-     * With `music`, the video's YouTube Music radio instead, without the video itself, artists as `author`.
+     * With `music`, the video's YouTube Music radio instead, without the video itself, artists as `author`. YouTube Music
+     * builds the radio for each request, so two calls can return different entries and orders.
      * Takes the same input as {@link getInfo}.
      */
     getRelated(video: string, options?: RelatedOptions): Promise<readonly VideoSummary[]>;

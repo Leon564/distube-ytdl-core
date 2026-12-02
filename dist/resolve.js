@@ -78,14 +78,24 @@ function failure(attempts, best, videoId, account, countries) {
 export class Resolver {
     #options;
     #blocked = new Map();
+    #auth;
     constructor(options) {
         this.#options = options;
+        this.#auth = options.auth;
     }
     block(client) {
         this.#blocked.set(client, Date.now());
     }
+    setAuth(auth) {
+        this.#auth = auth;
+        for (const client of this.#blocked.keys()) {
+            if (CLIENTS[client].account !== "none")
+                this.#blocked.delete(client);
+        }
+    }
     async resolve(videoId, options) {
-        const { innertube, clients, auth } = this.#options;
+        const { innertube, clients } = this.#options;
+        const auth = this.#auth;
         const attempts = [];
         let rungs = planClients({ clients, cookie: auth !== undefined }, this.#blocked, Date.now());
         if (options.prefer) {
@@ -96,7 +106,7 @@ export class Resolver {
             options.signal?.throwIfAborted();
             let replacedVisitor = false;
             for (;;) {
-                const result = await this.#tryRung(rung, videoId, options);
+                const result = await this.#tryRung(rung, auth, videoId, options);
                 if ("formats" in result)
                     return { ...result, attempts: records(attempts) };
                 if (result.code === "BOT_CHECK" && !rung.signedIn && !replacedVisitor) {
@@ -123,8 +133,8 @@ export class Resolver {
         signal?.throwIfAborted();
         return availableCountries(metadata);
     }
-    async #tryRung(rung, videoId, options) {
-        const { innertube, auth, getPoToken, playerId } = this.#options;
+    async #tryRung(rung, auth, videoId, options) {
+        const { innertube, getPoToken, playerId } = this.#options;
         const { signal } = options;
         const client = CLIENTS[rung.client];
         let step = "player";

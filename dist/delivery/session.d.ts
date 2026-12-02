@@ -12,11 +12,13 @@ export declare class Session {
     get format(): VideoFormat;
     get downloaded(): number;
     ensureFresh(): Promise<boolean>;
-    request(url: string, { allowNotFound, allowBadRequest, allowServerError }?: {
-        allowBadRequest?: boolean | undefined;
-        allowNotFound?: boolean | undefined;
-        allowServerError?: boolean | undefined;
+    request(url: string, { allowNotFound, allowBadRequest, allowServerError, retryLaterMs, }?: {
+        allowNotFound?: boolean;
+        allowBadRequest?: boolean;
+        allowServerError?: boolean;
+        retryLaterMs?: number;
     }): Promise<Response | undefined>;
+    retry(response: Response, delayMs: number): Promise<void>;
     /** Reads a whole body; one that breaks off or stalls resumes and gives `undefined`. */
     read<T>(response: Response, parse: (body: Response) => Promise<T>): Promise<T | undefined>;
     progress(bytes: number, total: number | undefined): void;
